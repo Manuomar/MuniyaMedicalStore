@@ -11,10 +11,11 @@ import {
   XCircle,
   AlertTriangle,
   ArrowRight,
-  Trash2,
+  Ban,
 } from "lucide-react";
 import AdminShell from "../../../components/admin/AdminShell";
 import OrderTracker from "../../../components/OrderTracker";
+import OrderItemsEditor from "../../../components/admin/OrderItemsEditor";
 import { ORDER_STATUSES, PAYMENT_METHODS, PAYMENT_STATUSES } from "../../../../lib/constants";
 import { formatDateIN, formatINR } from "../../../../lib/validate";
 
@@ -164,6 +165,38 @@ export default function OrderDetailPage() {
           <Link href={`/receipt/${order._id}?format=a4`} target="_blank" className="inline-flex items-center gap-1.5 rounded-lg bg-forest px-3.5 py-2 text-xs font-semibold text-white hover:bg-forest-light">
             <FileText className="h-3.5 w-3.5" /> A4 Tax Invoice
           </Link>
+          {order.status !== "Cancelled" && (
+            <button
+              type="button"
+              onClick={async () => {
+                const reason = window.prompt(
+                  `Disable / Cancel order ${order.invoiceNo || order._id.slice(-8)}?\nStock will be restored automatically.\n\nOptional reason:`,
+                  "Cancelled by admin"
+                );
+                if (reason === null) return;
+                setMsg({ type: "", text: "" });
+                const r = await fetch("/api/admin/orders", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({
+                    id,
+                    status: "Cancelled",
+                    note: reason.trim() || "Disabled / cancelled by admin",
+                  }),
+                });
+                const j = await r.json().catch(() => ({}));
+                if (r.ok) {
+                  setMsg({ type: "success", text: "Order cancelled / disabled. Stock restored automatically." });
+                  await load();
+                } else {
+                  setMsg({ type: "error", text: j.error || "Could not cancel order." });
+                }
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-red-50 hover:border-red-300 hover:text-red-700"
+            >
+              <Ban className="h-3.5 w-3.5" /> Disable / Cancel
+            </button>
+          )}
           {/* Hard delete commented out — preserve all orders & cancelled history for GST Table 13 & audit
           {order.status === "Cancelled" && (
             <button
@@ -313,6 +346,15 @@ export default function OrderDetailPage() {
           )}
         </section>
       </div>
+
+      {/* Edit Bill / Returns & Add Items */}
+      <OrderItemsEditor
+        order={order}
+        onSaved={async (summary) => {
+          setMsg({ type: "success", text: summary });
+          await load();
+        }}
+      />
 
       {/* Rx Verification & Batch Confirmation */}
       <section className="rounded-xl border border-gray-200 bg-white p-6 space-y-4">

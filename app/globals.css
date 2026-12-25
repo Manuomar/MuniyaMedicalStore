@@ -223,6 +223,18 @@ textarea:focus-visible {
     max-width: 100% !important;
     width: 100% !important;
   }
+  .print-exact {
+    print-color-adjust: exact !important;
+    -webkit-print-color-adjust: exact !important;
+  }
+  .print-break-before {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+  .print-avoid-break {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
   .print-thermal {
     width: 72mm !important;
     max-width: 72mm !important;

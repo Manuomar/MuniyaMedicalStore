@@ -14,7 +14,13 @@ import {
   NO_STORE,
 } from "../../../../lib/auth";
 import { fetchRx, uploadMedia, hasCloudinary } from "../../../../lib/files";
-import { buildExcelWorkbookXml, buildGstCsv, buildGstr1Json, computeGstReport } from "../../../../lib/gst";
+import {
+  buildExcelWorkbookXml,
+  buildGstCsv,
+  buildGstr1Json,
+  buildGstr3bJson,
+  computeGstReport,
+} from "../../../../lib/gst";
 import {
   cleanStr,
   csvCell,
@@ -162,27 +168,29 @@ export async function GET(req, { params }) {
     if (res === "gst-report") {
       const from = cleanStr(sp.get("from"), 10);
       const to = cleanStr(sp.get("to"), 10);
-      const [orders, purchases, agents, settings] = await Promise.all([
+      const [orders, purchases, agents, products, settings] = await Promise.all([
         store.listOrders(),
         store.listPurchaseBills(),
         store.listAgents(),
+        store.listProducts({ includeInactive: true }),
         store.getSettings(),
       ]);
-      const report = computeGstReport({ orders, purchases, agents, settings, from, to });
+      const report = computeGstReport({ orders, purchases, agents, products, settings, from, to });
       return ok(report);
     }
 
     if (res === "export-gst") {
       const from = cleanStr(sp.get("from"), 10);
       const to = cleanStr(sp.get("to"), 10);
-      const fmt = cleanStr(sp.get("format"), 20) || "excel";
-      const [orders, purchases, agents, settings] = await Promise.all([
+      const fmt = cleanStr(sp.get("format"), 24) || "excel";
+      const [orders, purchases, agents, products, settings] = await Promise.all([
         store.listOrders(),
         store.listPurchaseBills(),
         store.listAgents(),
+        store.listProducts({ includeInactive: true }),
         store.getSettings(),
       ]);
-      const report = computeGstReport({ orders, purchases, agents, settings, from, to });
+      const report = computeGstReport({ orders, purchases, agents, products, settings, from, to });
       const tag = `${from || "all"}-to-${to || "all"}`;
       const gstin = report.meta.gstin || "GST";
 
@@ -190,7 +198,7 @@ export async function GET(req, { params }) {
         actor: admin.email,
         action: "EXPORT_GST_REPORT",
         target: `${fmt} (${tag})`,
-        details: `${report.outputGst.invoiceCount} sales, ${report.inputItc.billCount} purchases`,
+        details: `${report.outputGst.invoiceCount} sales, ${report.inputItc.billCount} purchases, ${report.incomeTax.stockValuation.length} stock SKUs`,
         ip: clientIp(req),
       });
 
@@ -204,22 +212,46 @@ export async function GET(req, { params }) {
           },
         });
       }
-      if (fmt === "ca-json") {
-        const body = JSON.stringify({ gstr1: buildGstr1Json(report), report }, null, 2);
+      if (fmt === "gstr3b-json") {
+        const body = JSON.stringify(buildGstr3bJson(report), null, 2);
         return new Response(body, {
           headers: {
             "Content-Type": "application/json; charset=utf-8",
-            "Content-Disposition": `attachment; filename="ca-gst-bundle-${tag}.json"`,
+            "Content-Disposition": `attachment; filename="gstr3b-${gstin}-${report.meta.filingPeriod}.json"`,
             ...NO_STORE,
           },
         });
       }
-      if (fmt === "sales-csv" || fmt === "purchases-csv" || fmt === "hsn-csv" || fmt === "b2cs-csv") {
+      if (fmt === "ca-json") {
+        const body = JSON.stringify(
+          { gstr1: buildGstr1Json(report), gstr3b: buildGstr3bJson(report), report },
+          null,
+          2
+        );
+        return new Response(body, {
+          headers: {
+            "Content-Type": "application/json; charset=utf-8",
+            "Content-Disposition": `attachment; filename="ca-gst-incometax-bundle-${tag}.json"`,
+            ...NO_STORE,
+          },
+        });
+      }
+      if (
+        fmt === "sales-csv" ||
+        fmt === "purchases-csv" ||
+        fmt === "hsn-csv" ||
+        fmt === "b2cs-csv" ||
+        fmt === "gstr3b-csv" ||
+        fmt === "stock-csv" ||
+        fmt === "alerts-csv" ||
+        fmt === "creditors-csv" ||
+        fmt === "debtors-csv"
+      ) {
         const kind = fmt.replace("-csv", "");
         return new Response(`\uFEFF${buildGstCsv(report, kind)}`, {
           headers: {
             "Content-Type": "text/csv; charset=utf-8",
-            "Content-Disposition": `attachment; filename="gst-${kind}-${tag}.csv"`,
+            "Content-Disposition": `attachment; filename="ca-${kind}-${tag}.csv"`,
             ...NO_STORE,
           },
         });
@@ -227,7 +259,7 @@ export async function GET(req, { params }) {
       return new Response(buildExcelWorkbookXml(report), {
         headers: {
           "Content-Type": "application/vnd.ms-excel; charset=utf-8",
-          "Content-Disposition": `attachment; filename="ca-gst-workbook-${gstin}-${tag}.xls"`,
+          "Content-Disposition": `attachment; filename="ca-gst-incometax-workbook-${gstin}-${tag}.xls"`,
           ...NO_STORE,
         },
       });
@@ -641,6 +673,45 @@ export async function POST(req, { params }) {
         return ok({ ok: true });
       }
       if (!isId(b.id)) return fail("Invalid order ID");
+      if (b.action === "edit-items") {
+        const items = Array.isArray(b.items) ? b.items : [];
+        if (
+          !items.length ||
+          items.length > 50 ||
+          !items.every(
+            (i) =>
+              isId(i?.pid) &&
+              Number.isInteger(Number(i.qty)) &&
+              Number(i.qty) > 0 &&
+              Number(i.qty) <= 1000 &&
+              (!i.sellMode || i.sellMode === "PACK" || i.sellMode === "LOOSE")
+          )
+        ) {
+          return fail("Please provide valid items and quantities (or cancel the entire order to remove all items).");
+        }
+        const out = await store.modifyOrderItems(
+          b.id,
+          items.map((i) => ({
+            pid: String(i.pid),
+            qty: Number(i.qty),
+            sellMode: i.sellMode === "LOOSE" ? "LOOSE" : "PACK",
+          })),
+          {
+            reason: cleanStr(b.reason, 160),
+            discount: b.discount,
+            actor: admin.email,
+          }
+        );
+        if (out?.error) return fail(out.error, out.status || 400);
+        await store.logAudit({
+          actor: admin.email,
+          action: "ORDER_EDIT_ITEMS",
+          target: b.id,
+          details: out.summary,
+          ip,
+        });
+        return ok(out);
+      }
       if (b.action === "payment") {
         const paymentMethod = cleanStr(b.paymentMethod, 20) || "Cash";
         const paymentStatus = cleanStr(b.paymentStatus, 20) || "Paid";

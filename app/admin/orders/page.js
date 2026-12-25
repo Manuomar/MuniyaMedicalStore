@@ -15,6 +15,7 @@ import {
   Clock,
   Globe,
   Store,
+  Ban,
 } from "lucide-react";
 import AdminShell from "../../components/admin/AdminShell";
 import AdminSearchBar from "../../components/admin/AdminSearchBar";
@@ -490,10 +491,36 @@ function OrdersContent() {
                         </Link>
                         <Link
                           href={`/admin/orders/${o._id}`}
-                          className="inline-flex items-center gap-1 rounded-md bg-forest px-2.5 py-1.5 font-semibold text-white hover:bg-forest-light"
+                          className="mr-1.5 inline-flex items-center gap-1 rounded-md bg-forest px-2.5 py-1.5 font-semibold text-white hover:bg-forest-light"
                         >
                           Manage <ArrowRight className="h-3 w-3" />
                         </Link>
+                        {o.status !== "Cancelled" && (
+                          <button
+                            type="button"
+                            title="Disable / Cancel Order (Restores stock)"
+                            onClick={async () => {
+                              const reason = window.prompt(
+                                `Disable / Cancel order ${o.invoiceNo || o._id.slice(-8)}?\nStock will be restored automatically.\n\nOptional reason:`,
+                                "Cancelled by admin"
+                              );
+                              if (reason === null) return;
+                              const r = await fetch("/api/admin/orders", {
+                                method: "POST",
+                                headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({
+                                  id: o._id,
+                                  status: "Cancelled",
+                                  note: reason.trim() || "Disabled / cancelled by admin",
+                                }),
+                              });
+                              if (r.ok) await load();
+                            }}
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1.5 font-semibold text-amber-800 hover:border-red-300 hover:bg-red-50 hover:text-red-700"
+                          >
+                            <Ban className="h-3.5 w-3.5" /> Disable
+                          </button>
+                        )}
                       </td>
                     </tr>
                   );

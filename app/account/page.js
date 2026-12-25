@@ -23,6 +23,7 @@ import SiteFooter from "../components/SiteFooter";
 import { NotchHeroContainer } from "../components/NotchDecor";
 import Login from "./Login";
 import ProfileCard from "./ProfileCard";
+import CancelOrderButton from "./CancelOrderButton";
 import OrderTracker from "../components/OrderTracker";
 
 export const dynamic = "force-dynamic";
@@ -381,12 +382,20 @@ export default async function AccountPage() {
                         <span className="max-w-md truncate text-xs text-gray-500">
                           {o.address}
                         </span>
-                        <Link
-                          href={`/receipt/${o._id}`}
-                          className="inline-flex items-center gap-1.5 rounded-full bg-forest px-4 py-2 text-xs font-semibold text-white transition hover:bg-forest-light"
-                        >
-                          <FileText className="h-3.5 w-3.5" /> View GST Cash Memo
-                        </Link>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {["Pending", "Awaiting Rx"].includes(o.status) && (
+                            <CancelOrderButton
+                              orderId={String(o._id)}
+                              invoiceNo={o.invoiceNo || `ID ${String(o._id).slice(-8)}`}
+                            />
+                          )}
+                          <Link
+                            href={`/receipt/${o._id}`}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-forest px-4 py-2 text-xs font-semibold text-white transition hover:bg-forest-light"
+                          >
+                            <FileText className="h-3.5 w-3.5" /> View GST Cash Memo
+                          </Link>
+                        </div>
                       </div>
                     </article>
                   ))}
