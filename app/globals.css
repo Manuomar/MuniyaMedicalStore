@@ -1,0 +1,236 @@
+@import "tailwindcss";
+
+@theme inline {
+  /* Pure White + Deep Emerald Signature Pharmacy Palette */
+  --color-forest: #044738;
+  --color-forest-light: #0a5f4c;
+  --color-forest-dark: #022c22;
+  --color-gold: #8c6a2f;
+  --color-gold-light: #a68140;
+  --color-gold-soft: #eef8f2;
+  --color-mint-soft: #ecfdf3;
+  --color-mint-bubble: #f1faf4;
+  --color-cream: #ffffff;
+  --color-ivory: #f8faf9;
+  --color-sand: #e5e7eb;
+  --color-ink: #0f172a;
+  --color-muted: #4b5563;
+
+  --font-sans: var(--font-jakarta), var(--font-devanagari), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: var(--font-jakarta), var(--font-devanagari), ui-sans-serif, system-ui, -apple-system, sans-serif;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: #ffffff;
+}
+
+body {
+  background-color: #ffffff;
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not([aria-disabled="true"]),
+  a[href],
+  select:not(:disabled),
+  input[type="checkbox"]:not(:disabled),
+  input[type="radio"]:not(:disabled),
+  label[for] {
+    cursor: pointer;
+  }
+
+  button:disabled,
+  select:disabled,
+  input:disabled {
+    cursor: not-allowed;
+  }
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.015em;
+}
+
+/* Give Devanagari (Hindi) script proper breathing room & clean matra spacing */
+html[lang="hi"] h1,
+html[lang="hi"] h2,
+html[lang="hi"] h3 {
+  letter-spacing: 0 !important;
+  word-spacing: 0.08em;
+  line-height: 1.35 !important;
+}
+
+html[lang="hi"] p,
+html[lang="hi"] li,
+html[lang="hi"] a,
+html[lang="hi"] button,
+html[lang="hi"] span {
+  letter-spacing: 0 !important;
+  word-spacing: 0.04em;
+}
+
+html[lang="hi"] p {
+  line-height: 1.75;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle Clinical Pharmacy Background Textures (Pure White Base) */
+.bg-dot-grid {
+  background-color: #ffffff;
+  background-image: radial-gradient(rgb(4 71 56 / 0.1) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.bg-hero-aura {
+  background-color: #ffffff;
+  background-image:
+    radial-gradient(ellipse 60% 55% at 88% 18%, rgb(4 71 56 / 0.08), transparent 70%),
+    radial-gradient(ellipse 45% 45% at 12% 85%, rgb(10 95 76 / 0.05), transparent 70%),
+    radial-gradient(rgb(4 71 56 / 0.09) 1px, transparent 1px);
+  background-size: auto, auto, 24px 24px;
+}
+
+.bg-teal-grid {
+  background-color: #044738;
+  background-image:
+    radial-gradient(circle at 85% 20%, rgb(255 255 255 / 0.08), transparent 45%),
+    linear-gradient(to right, rgb(255 255 255 / 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.045) 1px, transparent 1px);
+  background-size: auto, 32px 32px, 32px 32px;
+}
+
+/* Signature pharmacy subtle medical-cross watermark pattern */
+.bg-medical-cross {
+  background-color: #ffffff;
+  background-image:
+    radial-gradient(ellipse 55% 45% at 10% 10%, rgb(4 71 56 / 0.045), transparent 70%),
+    radial-gradient(ellipse 50% 45% at 92% 90%, rgb(10 95 76 / 0.04), transparent 70%),
+    url("data:image/svg+xml,%3Csvg width='56' height='56' viewBox='0 0 56 56' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M26 20h4v6h6v4h-6v6h-4v-6h-6v-4h6v-6z' fill='%23044738' fill-opacity='0.04'/%3E%3C/svg%3E");
+  background-size: auto, auto, 56px 56px;
+}
+
+/* Clinical architectural diagonal grid for subtle sections */
+.bg-rx-pattern {
+  background-color: #ffffff;
+  background-image:
+    radial-gradient(ellipse 65% 70% at 90% 10%, rgb(4 71 56 / 0.08), transparent 70%),
+    radial-gradient(ellipse 45% 60% at 8% 90%, rgb(140 106 47 / 0.045), transparent 70%),
+    url("data:image/svg+xml,%3Csvg width='40' height='40' viewBox='0 0 40 40' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23044738' stroke-opacity='0.055' stroke-width='1'%3E%3Cpath d='M0 40L40 0M-10 10L10 -10M30 50L50 30'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: auto, auto, 40px 40px;
+}
+
+/* Clean editorial white surface with gentle corner depth */
+.bg-contour-white {
+  background-color: #f9fcfa;
+  background-image:
+    radial-gradient(circle at 0% 0%, rgb(4 71 56 / 0.045), transparent 40%),
+    radial-gradient(circle at 100% 100%, rgb(140 106 47 / 0.04), transparent 42%);
+}
+
+.card-lift {
+  transition: transform 180ms ease, box-shadow 180ms ease, border-color 180ms ease;
+}
+
+.card-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px -12px rgb(4 71 56 / 0.2);
+}
+
+/* Smooth Shimmer Skeleton Loader */
+@keyframes shimmerSlide {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background: linear-gradient(90deg, #f3f4f6 25%, #e5e7eb 50%, #f3f4f6 75%);
+  background-size: 200% 100%;
+  animation: shimmerSlide 1.4s ease-in-out infinite;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-forest);
+  outline-offset: 2px;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--color-forest);
+  box-shadow: 0 0 0 3px rgb(11 94 84 / 0.14);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media print {
+  @page {
+    margin: 8mm;
+  }
+  .noprint {
+    display: none !important;
+  }
+  html,
+  body {
+    background: #fff !important;
+    color: #000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  main.receipt-shell {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+  }
+  .print-thermal {
+    width: 72mm !important;
+    max-width: 72mm !important;
+    margin: 0 auto !important;
+    padding: 2mm !important;
+    border: none !important;
+    box-shadow: none !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
+  }
+}
