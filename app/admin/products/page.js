@@ -8,7 +8,7 @@ import Pagination from "../../components/admin/Pagination";
 import SearchableSelect from "../../components/admin/SearchableSelect";
 import AdminSearchBar from "../../components/admin/AdminSearchBar";
 import ScheduleBadge from "../../components/ScheduleBadge";
-import { formatINR, isExpired, isNearExpiry } from "../../../lib/validate";
+import { formatINR, formatPackStock, isExpired, isNearExpiry } from "../../../lib/validate";
 
 function ProductsContent() {
   const sp = useSearchParams();
@@ -350,8 +350,13 @@ function ProductsContent() {
                                 : "bg-emerald-50 text-emerald-800"
                           }`}
                         >
-                          {x.stock}
+                          {formatPackStock(x)}
                         </span>
+                        {x.allowLooseSale && Number(x.unitsPerPack || 1) > 1 && (
+                          <div className="text-[10px] text-gray-500">
+                            {Number(x.stock) * Number(x.unitsPerPack) + Number(x.looseUnits || 0)} {x.unitLabel || "Tab"}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-3">
                         <div>{x.batchNo || "—"}</div>

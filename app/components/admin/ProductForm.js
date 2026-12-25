@@ -6,6 +6,7 @@ import { Save, Upload, AlertTriangle, ArrowLeft, Calculator } from "lucide-react
 import { CATEGORIES, GST_RATES, SCHEDULES } from "../../../lib/constants";
 import { calcPharmacyMargin, formatINR } from "../../../lib/validate";
 import SearchableSelect from "./SearchableSelect";
+import AddHsnModal from "./AddHsnModal";
 
 const BLANK = {
   name: "",
@@ -24,6 +25,10 @@ const BLANK = {
   gtin: "",
   stock: "",
   lowStockAt: 10,
+  unitsPerPack: 1,
+  unitLabel: "Tablet",
+  allowLooseSale: false,
+  looseUnits: 0,
   batchNo: "",
   expiryDate: "",
   schedule: "OTC",
@@ -41,6 +46,10 @@ export default function ProductForm({ productId }) {
   const [catList, setCatList] = useState(CATEGORIES);
   const [catRecords, setCatRecords] = useState([]);
   const [autoFillNote, setAutoFillNote] = useState("");
+  const [customHsnMode, setCustomHsnMode] = useState(false);
+  const [hsnLabel, setHsnLabel] = useState("");
+  const [saveHsnToCategory, setSaveHsnToCategory] = useState(true);
+  const [hsnModalOpen, setHsnModalOpen] = useState(false);
   const [hospitalMode, setHospitalMode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -58,14 +67,28 @@ export default function ProductForm({ productId }) {
     ])
       .then(([ag, cats, st, prod]) => {
         if (Array.isArray(ag)) setAgents(ag);
+        let activeCats = [];
         if (Array.isArray(cats) && cats.length) {
-          const activeCats = cats.filter((c) => c.active !== false);
+          activeCats = cats.filter((c) => c.active !== false);
           setCatRecords(activeCats);
           setCatList(activeCats.map((c) => c.name));
         }
         if (st?.isHospitalPharmacy) setHospitalMode(true);
-        if (prod) setP({ ...BLANK, ...prod, purchasePrice: prod.purchasePrice ?? "" });
-        else if (productId) setError("Product not found.");
+        if (prod) {
+          setP({ ...BLANK, ...prod, purchasePrice: prod.purchasePrice ?? "" });
+          const preset = activeCats.find((c) => c.name === prod.category);
+          if (preset && prod.hsn) {
+            const knownCodes = new Set([
+              String(preset.hsn || "3004").toUpperCase(),
+              ...(Array.isArray(preset.extraHsn)
+                ? preset.extraHsn.filter((ex) => ex?.code && ex.active !== false).map((ex) => String(ex.code).toUpperCase())
+                : []),
+            ]);
+            if (!knownCodes.has(String(prod.hsn).toUpperCase())) {
+              setCustomHsnMode(true);
+            }
+          }
+        } else if (productId) setError("Product not found.");
       })
       .finally(() => setLoading(false));
   }, [productId]);
@@ -121,11 +144,19 @@ export default function ProductForm({ productId }) {
       setError("DPCO Rule: Selling price cannot exceed MRP.");
       return;
     }
+    const cleanHsn = String(p.hsn || "").replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+    if (cleanHsn.length < 4) {
+      setError("HSN code must be at least 4 characters (e.g. 3004, 9619).");
+      return;
+    }
     setBusy(true);
     setError("");
     const selectedAgent = agents.find((a) => a._id === p.agentId);
     const payload = {
       ...p,
+      hsn: cleanHsn,
+      hsnLabel: customHsnMode ? hsnLabel.trim() : "",
+      saveHsnToCategory: customHsnMode ? saveHsnToCategory : false,
       agentName: selectedAgent
         ? selectedAgent.company
           ? `${selectedAgent.name} (${selectedAgent.company})`
@@ -152,6 +183,7 @@ export default function ProductForm({ productId }) {
   }
 
   return (
+    <>
     <form onSubmit={submit} className="space-y-6 rounded-xl border border-gray-200 bg-white p-6 text-xs">
       {error && (
         <div role="alert" className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">
@@ -180,6 +212,8 @@ export default function ProductForm({ productId }) {
               const nextCat = val || "Medicines";
               const preset = catRecords.find((c) => c.name === nextCat);
               if (preset) {
+                setCustomHsnMode(false);
+                setHsnLabel("");
                 setP((prev) => ({
                   ...prev,
                   category: nextCat,
@@ -222,9 +256,11 @@ export default function ProductForm({ productId }) {
                   <button
                     key={ch.code}
                     type="button"
-                    onClick={() =>
-                      setP((prev) => ({ ...prev, hsn: ch.code, gstRate: ch.gst }))
-                    }
+                    onClick={() => {
+                      setCustomHsnMode(false);
+                      setHsnLabel("");
+                      setP((prev) => ({ ...prev, hsn: ch.code, gstRate: ch.gst }));
+                    }}
                     className={`rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
                       String(p.hsn) === String(ch.code)
                         ? "border-forest bg-forest text-white"
@@ -328,6 +364,108 @@ export default function ProductForm({ productId }) {
           <input type="number" min="0" value={p.lowStockAt ?? 10} onChange={(e) => setP({ ...p, lowStockAt: e.target.value })} className="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm font-normal" />
         </label>
 
+        {/* Loose Tablet / Strip Selling Settings */}
+        <div className="space-y-3 rounded-xl border border-emerald-200 bg-mint-soft/45 p-4 sm:col-span-2 lg:col-span-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-forest">
+                Strip &amp; Loose Tablet Selling (Counter POS)
+              </div>
+              <p className="text-[11px] font-normal text-gray-600">
+                Enable this for strips of 10 or 15 tablets/capsules so you can sell either full strips or 1–2 loose units at the counter.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-forest ring-1 ring-emerald-200">
+              <input
+                type="checkbox"
+                checked={Boolean(p.allowLooseSale)}
+                onChange={(e) =>
+                  setP((prev) => ({
+                    ...prev,
+                    allowLooseSale: e.target.checked,
+                    unitsPerPack:
+                      e.target.checked && Number(prev.unitsPerPack || 1) < 2
+                        ? 10
+                        : prev.unitsPerPack,
+                  }))
+                }
+                className="h-4 w-4 accent-forest"
+              />
+              Allow Loose Sale
+            </label>
+          </div>
+
+          {p.allowLooseSale && (
+            <div className="grid gap-3 sm:grid-cols-3">
+              <label className="space-y-1 font-semibold text-gray-800">
+                Units per Pack / Strip *
+                <input
+                  type="number"
+                  min="2"
+                  max="1000"
+                  step="1"
+                  value={p.unitsPerPack ?? 10}
+                  onChange={(e) => setP({ ...p, unitsPerPack: e.target.value })}
+                  placeholder="e.g. 10 or 15"
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-bold tabular-nums focus:border-forest"
+                />
+              </label>
+
+              <label className="space-y-1 font-semibold text-gray-800">
+                Single Unit Name
+                <select
+                  value={p.unitLabel || "Tablet"}
+                  onChange={(e) => setP({ ...p, unitLabel: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-normal focus:border-forest"
+                >
+                  {["Tablet", "Capsule", "Piece", "Sachet", "Ampoule", "Vial", "ML", "Unit"].map(
+                    (u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    )
+                  )}
+                </select>
+              </label>
+
+              <label className="space-y-1 font-semibold text-gray-800">
+                Opened Loose Units Left
+                <input
+                  type="number"
+                  min="0"
+                  max={Math.max(0, Number(p.unitsPerPack || 1) - 1)}
+                  step="1"
+                  value={p.looseUnits ?? 0}
+                  onChange={(e) => setP({ ...p, looseUnits: e.target.value })}
+                  className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-normal tabular-nums focus:border-forest"
+                />
+              </label>
+
+              {Number(p.price) > 0 && Number(p.unitsPerPack) > 1 && (
+                <div className="rounded-lg bg-white px-3 py-2 text-[11px] font-medium text-gray-700 ring-1 ring-emerald-200 sm:col-span-3 tabular-nums">
+                  Per-unit Counter Rate:{" "}
+                  <strong className="text-forest">
+                    ₹{(Number(p.price) / Number(p.unitsPerPack)).toFixed(2)} / {p.unitLabel || "Tablet"}
+                  </strong>
+                  {Number(p.mrp) > 0 && (
+                    <span className="ml-2 text-gray-500">
+                      (MRP ₹{(Number(p.mrp) / Number(p.unitsPerPack)).toFixed(2)} / {p.unitLabel || "Tablet"})
+                    </span>
+                  )}
+                  <span className="ml-3 text-gray-500">
+                    · Total stock:{" "}
+                    <strong className="text-gray-900">
+                      {Math.max(0, Number(p.stock || 0)) * Number(p.unitsPerPack) +
+                        Math.max(0, Number(p.looseUnits || 0))}{" "}
+                      {p.unitLabel || "Tablet"}(s)
+                    </strong>
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
         {(() => {
           const preset = catRecords.find((c) => c.name === p.category);
           const activeExtras = (Array.isArray(preset?.extraHsn) ? preset.extraHsn : []).filter(
@@ -339,24 +477,34 @@ export default function ProductForm({ productId }) {
                 ...activeExtras,
               ]
             : [{ code: "3004", gst: 12, label: "Default" }];
-          const inList = hsnChoices.some((ch) => String(ch.code) === String(p.hsn));
+          const selectVal = customHsnMode
+            ? "__custom__"
+            : hsnChoices.some((ch) => String(ch.code).toUpperCase() === String(p.hsn || "").toUpperCase())
+              ? String(p.hsn).toUpperCase()
+              : "__custom__";
           return (
             <div className="space-y-1.5 font-semibold text-gray-800">
               <div className="flex items-center justify-between">
-                <span>HSN Code (Dependent on Category)</span>
+                <span>HSN Code *</span>
                 <Link href="/admin/hsn" className="text-[10.5px] font-semibold text-forest hover:underline">
                   Manage HSN
                 </Link>
               </div>
               <select
-                value={inList ? p.hsn : "__custom__"}
+                value={
+                  hsnChoices.some((ch) => String(ch.code).toUpperCase() === String(p.hsn || "").toUpperCase())
+                    ? String(p.hsn).toUpperCase()
+                    : p.hsn || "3004"
+                }
                 onChange={(e) => {
                   const val = e.target.value;
                   if (val === "__custom__") {
-                    setP((prev) => ({ ...prev, hsn: "" }));
+                    setHsnModalOpen(true);
                     return;
                   }
-                  const chosen = hsnChoices.find((ch) => String(ch.code) === String(val));
+                  setCustomHsnMode(false);
+                  setHsnLabel("");
+                  const chosen = hsnChoices.find((ch) => String(ch.code).toUpperCase() === val);
                   setP((prev) => ({
                     ...prev,
                     hsn: val,
@@ -366,21 +514,18 @@ export default function ProductForm({ productId }) {
                 className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm font-normal focus:border-forest"
               >
                 {hsnChoices.map((ch) => (
-                  <option key={ch.code} value={ch.code}>
+                  <option key={ch.code} value={String(ch.code).toUpperCase()}>
                     {ch.code} — {ch.gst}% GST{ch.label ? ` (${ch.label})` : ""}
                   </option>
                 ))}
-                <option value="__custom__">Custom / Other HSN...</option>
+                {p.hsn &&
+                  !hsnChoices.some((ch) => String(ch.code).toUpperCase() === String(p.hsn).toUpperCase()) && (
+                    <option value={String(p.hsn).toUpperCase()}>
+                      {String(p.hsn).toUpperCase()} — {p.gstRate ?? 12}% GST (Saved)
+                    </option>
+                  )}
+                <option value="__custom__">+ Add New HSN Code...</option>
               </select>
-              {!inList && (
-                <input
-                  maxLength={12}
-                  value={p.hsn || ""}
-                  onChange={(e) => setP({ ...p, hsn: e.target.value.replace(/[^0-9A-Za-z]/g, "").toUpperCase() })}
-                  placeholder="Enter custom HSN code"
-                  className="w-full rounded-lg border border-gray-200 px-3 py-1.5 font-mono text-xs font-bold uppercase focus:border-forest"
-                />
-              )}
             </div>
           );
         })()}
@@ -484,5 +629,23 @@ export default function ProductForm({ productId }) {
         </button>
       </div>
     </form>
+
+    <AddHsnModal
+      open={hsnModalOpen}
+      categoryRecord={catRecords.find((c) => c.name === p.category) || null}
+      initialGst={p.gstRate ?? 12}
+      onClose={() => setHsnModalOpen(false)}
+      onAdded={({ code, gst, label, updatedCategory }) => {
+        if (updatedCategory?._id) {
+          setCatRecords((prev) =>
+            prev.map((c) => (c._id === updatedCategory._id ? updatedCategory : c))
+          );
+        }
+        setCustomHsnMode(false);
+        setHsnLabel(label || "");
+        setP((prev) => ({ ...prev, hsn: code, gstRate: gst }));
+      }}
+    />
+    </>
   );
 }

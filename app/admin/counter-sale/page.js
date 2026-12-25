@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import AdminShell from "../../components/admin/AdminShell";
 import ScheduleBadge from "../../components/ScheduleBadge";
-import { formatINR } from "../../../lib/validate";
+import { formatINR, formatPackStock } from "../../../lib/validate";
 
 const PAY_MODES = [
   { id: "Cash", label: "Cash", icon: Banknote },
@@ -81,24 +81,60 @@ export default function CounterSalePage() {
     };
   }, [posOrders]);
 
+  const productMap = useMemo(
+    () => new Map(products.map((p) => [p._id, p])),
+    [products]
+  );
+
   const matches = useMemo(() => {
     const s = q.trim().toLowerCase();
     return products
       .filter((p) => {
-        if (p.active === false && !cart[p._id]) return false;
+        if (p.active === false && !cart[`${p._id}:PACK`] && !cart[`${p._id}:LOOSE`]) return false;
         if (!s) return true;
         return `${p.name} ${p.genericName || ""} ${p.batchNo || ""} ${p.manufacturer || ""} ${p.gtin || ""}`
           .toLowerCase()
           .includes(s);
       })
       .slice(0, 25);
-  }, [products, q]);
+  }, [products, q, cart]);
 
-  const cartItems = useMemo(() => products.filter((p) => cart[p._id] > 0), [products, cart]);
+  // Cart entries support BOTH full strips ("PACK") and individual loose units ("LOOSE")
+  const cartEntries = useMemo(() => {
+    return Object.entries(cart)
+      .filter(([, entry]) => entry && entry.qty > 0)
+      .map(([key, entry]) => {
+        const p = productMap.get(entry.pid);
+        if (!p) return null;
+        const packSize = Math.max(1, Math.floor(Number(p.unitsPerPack || 1)));
+        const isLoose = entry.sellMode === "LOOSE" && Boolean(p.allowLooseSale) && packSize > 1;
+        const unitLabel = isLoose ? p.unitLabel || "Unit" : "Strip";
+        const unitPrice = isLoose
+          ? Math.round((Number(p.price) / packSize) * 100) / 100
+          : Number(p.price);
+        const unitMrp = isLoose
+          ? Math.round((Number(p.mrp ?? p.price) / packSize) * 100) / 100
+          : Number(p.mrp ?? p.price);
+        return {
+          key,
+          product: p,
+          pid: p._id,
+          sellMode: isLoose ? "LOOSE" : "PACK",
+          isLoose,
+          unitLabel,
+          packSize,
+          unitPrice,
+          unitMrp,
+          qty: entry.qty,
+          lineTotal: Math.round(unitPrice * entry.qty * 100) / 100,
+        };
+      })
+      .filter(Boolean);
+  }, [cart, productMap]);
 
   const billing = useMemo(() => {
-    const subtotal = cartItems.reduce((s, p) => s + Number(p.price) * cart[p._id], 0);
-    const mrpTotal = cartItems.reduce((s, p) => s + Number(p.mrp ?? p.price) * cart[p._id], 0);
+    const subtotal = cartEntries.reduce((s, e) => s + e.unitPrice * e.qty, 0);
+    const mrpTotal = cartEntries.reduce((s, e) => s + e.unitMrp * e.qty, 0);
     const rawDisc = Number(discountValue || 0);
     const discount =
       Number.isFinite(rawDisc) && rawDisc > 0
@@ -111,9 +147,9 @@ export default function CounterSalePage() {
     const ratio = subtotal > 0 ? total / subtotal : 0;
     const gstAmount =
       Math.round(
-        cartItems.reduce((s, p) => {
-          const line = Number(p.price) * cart[p._id] * ratio;
-          const rate = Number(p.gstRate ?? 12);
+        cartEntries.reduce((s, e) => {
+          const line = e.unitPrice * e.qty * ratio;
+          const rate = Number(e.product.gstRate ?? 12);
           return s + (rate > 0 ? line - line / (1 + rate / 100) : 0);
         }, 0) * 100
       ) / 100;
@@ -124,27 +160,68 @@ export default function CounterSalePage() {
         ? Math.round((cashVal - total) * 100) / 100
         : 0;
     return { subtotal, mrpTotal, discount, total, gstAmount, savings, change };
-  }, [cartItems, cart, discountType, discountValue, cashReceived, paymentMethod]);
+  }, [cartEntries, discountType, discountValue, cashReceived, paymentMethod]);
 
-  const needsRx = cartItems.some((p) => (p.schedule || "OTC") !== "OTC");
+  const needsRx = cartEntries.some((e) => (e.product.schedule || "OTC") !== "OTC");
 
-  const setQty = (id, n, max) =>
+  const totalUnitsAvailable = (p) => {
+    const packSize = Math.max(1, Math.floor(Number(p.unitsPerPack || 1)));
+    return Math.max(0, Number(p.stock || 0)) * packSize + Math.max(0, Number(p.looseUnits || 0));
+  };
+
+  const unitsInCartFor = (cartObj, p) => {
+    const packSize = Math.max(1, Math.floor(Number(p.unitsPerPack || 1)));
+    const packQty = cartObj[`${p._id}:PACK`]?.qty || 0;
+    const looseQty = cartObj[`${p._id}:LOOSE`]?.qty || 0;
+    return packQty * packSize + looseQty;
+  };
+
+  const setLineQty = (p, sellMode, n) => {
+    const mode = sellMode === "LOOSE" ? "LOOSE" : "PACK";
+    const key = `${p._id}:${mode}`;
+    const packSize = Math.max(1, Math.floor(Number(p.unitsPerPack || 1)));
     setCart((prev) => {
-      const val = Math.max(0, Math.min(max, Math.floor(Number(n) || 0)));
-      if (val === 0) {
-        const next = { ...prev };
-        delete next[id];
-        return next;
-      }
-      return { ...prev, [id]: val };
+      const otherKey = `${p._id}:${mode === "LOOSE" ? "PACK" : "LOOSE"}`;
+      const otherUnits =
+        (prev[otherKey]?.qty || 0) * (mode === "LOOSE" ? packSize : 1);
+      const avail = totalUnitsAvailable(p) - otherUnits;
+      const maxAllowed = mode === "LOOSE" ? avail : Math.floor(avail / packSize);
+      const val = Math.max(0, Math.min(Math.max(0, maxAllowed), Math.floor(Number(n) || 0)));
+      const next = { ...prev };
+      if (val === 0) delete next[key];
+      else next[key] = { pid: p._id, sellMode: mode, qty: val };
+      return next;
     });
+  };
+
+  // One-click switch between Full Strip ("PACK") and Loose Tablet ("LOOSE") inside Active Bill
+  const switchLineMode = (entry, nextMode) => {
+    if (entry.sellMode === nextMode) return;
+    const p = entry.product;
+    const packSize = Math.max(1, Math.floor(Number(p.unitsPerPack || 1)));
+    const targetKey = `${p._id}:${nextMode}`;
+    setCart((prev) => {
+      const next = { ...prev };
+      delete next[entry.key];
+      const existingQty = next[targetKey]?.qty || 0;
+      const desiredQty = existingQty + (nextMode === "LOOSE" ? entry.qty : 1);
+      const avail = totalUnitsAvailable(p);
+      const maxAllowed = nextMode === "LOOSE" ? avail : Math.floor(avail / packSize);
+      const finalQty = Math.max(1, Math.min(maxAllowed, desiredQty));
+      if (maxAllowed >= 1) {
+        next[targetKey] = { pid: p._id, sellMode: nextMode, qty: finalQty };
+      }
+      return next;
+    });
+  };
 
   function handleSearchKeyDown(e) {
     if (e.key === "Enter" && q.trim()) {
       e.preventDefault();
-      const first = matches.find((p) => p.stock > 0 && (cart[p._id] || 0) < p.stock);
+      const first = matches.find((p) => totalUnitsAvailable(p) - unitsInCartFor(cart, p) >= Math.max(1, Number(p.unitsPerPack || 1)));
       if (first) {
-        setQty(first._id, (cart[first._id] || 0) + 1, first.stock);
+        const cur = cart[`${first._id}:PACK`]?.qty || 0;
+        setLineQty(first, "PACK", cur + 1);
         setQ("");
       }
     }
@@ -166,7 +243,7 @@ export default function CounterSalePage() {
 
   async function completeSale(e, printFormat = null) {
     e?.preventDefault();
-    if (!cartItems.length) return setError("Add at least one medicine to the bill.");
+    if (!cartEntries.length) return setError("Add at least one medicine to the bill.");
     if (paymentMethod === "Cash" && cashReceived !== "" && Number(cashReceived) < billing.total) {
       return setError("Cash received cannot be less than the total payable amount.");
     }
@@ -188,7 +265,11 @@ export default function CounterSalePage() {
             paymentMethod === "Cash" && cashReceived !== "" ? Number(cashReceived) : billing.total,
           prescriberName,
           prescriberAddress,
-          items: cartItems.map((p) => ({ id: p._id, qty: cart[p._id] })),
+          items: cartEntries.map((entry) => ({
+            id: entry.pid,
+            qty: entry.qty,
+            sellMode: entry.sellMode,
+          })),
         }),
       });
       const j = await r.json().catch(() => ({}));
@@ -358,15 +439,35 @@ export default function CounterSalePage() {
                     </tr>
                   ) : (
                     matches.map((p) => {
-                      const inCart = cart[p._id] || 0;
+                      const packSize = Math.max(1, Math.floor(Number(p.unitsPerPack || 1)));
+                      const canLoose = Boolean(p.allowLooseSale) && packSize > 1;
+                      const unitLabel = p.unitLabel || "Tab";
+                      const packInCart = cart[`${p._id}:PACK`]?.qty || 0;
+                      const looseInCart = cart[`${p._id}:LOOSE`]?.qty || 0;
+                      const availUnits = totalUnitsAvailable(p);
+                      const remainingUnits = availUnits - unitsInCartFor(cart, p);
+                      const unitRate = canLoose ? Number(p.price) / packSize : 0;
                       return (
-                        <tr key={p._id} className={inCart > 0 ? "bg-emerald-50/40" : "hover:bg-gray-50"}>
+                        <tr key={p._id} className={packInCart > 0 || looseInCart > 0 ? "bg-emerald-50/40" : "hover:bg-gray-50"}>
                           <td className="px-3.5 py-2.5">
                             <div className="font-semibold text-gray-900">{p.name}</div>
                             <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                               <ScheduleBadge schedule={p.schedule || "OTC"} />
                               <span className="text-[10px] text-gray-500">GST {p.gstRate ?? 12}%</span>
-                              {p.packSize && <span className="text-[10px] text-gray-400">· {p.packSize}</span>}
+                              {canLoose ? (
+                                <span className="rounded bg-mint-soft px-1.5 py-0.5 text-[10px] font-semibold text-forest">
+                                  {packSize} {unitLabel}/Strip
+                                </span>
+                              ) : (
+                                <Link
+                                  href={`/admin/products/${p._id}/edit`}
+                                  className="text-[10px] font-medium text-forest/75 underline decoration-dotted hover:text-forest"
+                                  title="Set units per strip to enable loose tablet selling"
+                                >
+                                  + Enable loose
+                                </Link>
+                              )}
+                              {!canLoose && p.packSize && <span className="text-[10px] text-gray-400">· {p.packSize}</span>}
                             </div>
                           </td>
                           <td className="px-3.5 py-2.5 text-gray-600">
@@ -376,31 +477,55 @@ export default function CounterSalePage() {
                           <td className="px-3.5 py-2.5 text-right tabular-nums">
                             <span
                               className={
-                                p.stock <= 0
+                                availUnits <= 0
                                   ? "font-semibold text-red-700"
                                   : p.stock < (p.lowStockAt || 10)
                                     ? "font-semibold text-amber-700"
                                     : "font-medium text-gray-800"
                               }
                             >
-                              {p.stock}
+                              {formatPackStock(p)}
                             </span>
+                            {canLoose && (
+                              <div className="text-[9.5px] text-gray-400">
+                                ({availUnits} {unitLabel})
+                              </div>
+                            )}
                           </td>
                           <td className="px-3.5 py-2.5 text-right tabular-nums">
                             <div className="font-bold text-gray-900">₹{Number(p.price).toFixed(2)}</div>
-                            {Number(p.mrp) > Number(p.price) && (
-                              <div className="text-[10px] text-gray-400 line-through">₹{Number(p.mrp).toFixed(2)}</div>
+                            {canLoose ? (
+                              <div className="text-[10px] font-semibold text-forest">
+                                ₹{unitRate.toFixed(2)}/{unitLabel.slice(0, 3)}
+                              </div>
+                            ) : (
+                              Number(p.mrp) > Number(p.price) && (
+                                <div className="text-[10px] text-gray-400 line-through">₹{Number(p.mrp).toFixed(2)}</div>
+                              )
                             )}
                           </td>
-                          <td className="px-3.5 py-2.5 text-right">
-                            <button
-                              type="button"
-                              disabled={p.stock <= 0 || inCart >= p.stock}
-                              onClick={() => setQty(p._id, inCart + 1, p.stock)}
-                              className="rounded-md bg-forest px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-forest-light disabled:opacity-40"
-                            >
-                              {inCart > 0 ? `+1 (${inCart})` : "+ Add"}
-                            </button>
+                          <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={remainingUnits < packSize}
+                                onClick={() => setLineQty(p, "PACK", packInCart + 1)}
+                                className="rounded-lg bg-forest px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-forest-light disabled:opacity-40"
+                              >
+                                {packInCart > 0 ? `+1 (${packInCart})` : canLoose ? "+ Strip" : "+ Add"}
+                              </button>
+                              {canLoose && (
+                                <button
+                                  type="button"
+                                  disabled={remainingUnits < 1}
+                                  onClick={() => setLineQty(p, "LOOSE", looseInCart + 1)}
+                                  title={`Sell 1 loose ${unitLabel} @ ₹${unitRate.toFixed(2)}`}
+                                  className="rounded-lg border border-forest/35 bg-mint-soft px-3.5 py-2 text-xs font-bold text-forest transition hover:bg-forest hover:text-white disabled:opacity-40"
+                                >
+                                  {looseInCart > 0 ? `+1 ${unitLabel.slice(0, 3)} (${looseInCart})` : `+1 ${unitLabel.slice(0, 3)}`}
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -419,9 +544,9 @@ export default function CounterSalePage() {
         >
           <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
             <h2 className="text-base font-bold text-gray-900">
-              Active Bill ({cartItems.length} item{cartItems.length !== 1 ? "s" : ""})
+              Active Bill ({cartEntries.length} line{cartEntries.length !== 1 ? "s" : ""})
             </h2>
-            {cartItems.length > 0 && (
+            {cartEntries.length > 0 && (
               <button
                 type="button"
                 onClick={resetBill}
@@ -432,60 +557,125 @@ export default function CounterSalePage() {
             )}
           </div>
 
-          {cartItems.length === 0 ? (
+          {cartEntries.length === 0 ? (
             <p className="py-6 text-center text-xs text-gray-500">
-              Select medicines from the left (or search &amp; press Enter) to start billing.
+              Select medicines from the left (full strip or loose tablet) to start billing.
             </p>
           ) : (
-            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
-              {cartItems.map((p) => (
-                <div
-                  key={p._id}
-                  className="flex items-center justify-between gap-2 rounded-lg border border-gray-100 bg-gray-50 p-2.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-semibold text-gray-900">{p.name}</div>
-                    <div className="text-[11px] text-gray-500 tabular-nums">
-                      ₹{Number(p.price).toFixed(2)} × {cart[p._id]} ={" "}
-                      <strong className="text-gray-800">{formatINR(p.price * cart[p._id])}</strong>
+            <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
+              {cartEntries.map((entry) => {
+                const canLoose =
+                  Boolean(entry.product.allowLooseSale) && entry.packSize > 1;
+                const looseName = entry.product.unitLabel || "Tab";
+                return (
+                  <div
+                    key={entry.key}
+                    className="space-y-2 rounded-xl border border-gray-200/80 bg-gray-50 p-2.5 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span className="truncate font-semibold text-gray-900">
+                            {entry.product.name}
+                          </span>
+                          {entry.isLoose && (
+                            <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[9.5px] font-bold uppercase text-amber-900">
+                              Loose {entry.unitLabel}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] text-gray-500 tabular-nums">
+                          ₹{entry.unitPrice.toFixed(2)} × {entry.qty} {entry.unitLabel} ={" "}
+                          <strong className="text-gray-900">{formatINR(entry.lineTotal)}</strong>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setLineQty(entry.product, entry.sellMode, entry.qty - 1)}
+                          className="rounded border border-gray-200 bg-white p-1 hover:bg-gray-100"
+                          aria-label="Decrease quantity"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <input
+                          type="number"
+                          min={1}
+                          value={entry.qty}
+                          onChange={(e) => setLineQty(entry.product, entry.sellMode, e.target.value)}
+                          className="w-12 rounded border border-gray-200 bg-white px-1 py-0.5 text-center font-bold tabular-nums"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setLineQty(entry.product, entry.sellMode, entry.qty + 1)}
+                          className="rounded border border-gray-200 bg-white p-1 hover:bg-gray-100"
+                          aria-label="Increase quantity"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setLineQty(entry.product, entry.sellMode, 0)}
+                          className="rounded p-1 text-red-600 hover:bg-red-50"
+                          aria-label="Remove item"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
                     </div>
+
+                    {/* Strip vs Loose Tablet switcher + Quick Qty Chips */}
+                    {canLoose && (
+                      <div className="space-y-2 border-t border-gray-200/70 pt-2.5">
+                        <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-gray-200 bg-white p-1 text-xs font-bold">
+                          <button
+                            type="button"
+                            onClick={() => switchLineMode(entry, "PACK")}
+                            className={`rounded-lg py-2 transition ${
+                              !entry.isLoose
+                                ? "bg-forest text-white shadow-xs"
+                                : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                            }`}
+                          >
+                            Strip ({entry.packSize} {looseName})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => switchLineMode(entry, "LOOSE")}
+                            className={`rounded-lg py-2 transition ${
+                              entry.isLoose
+                                ? "bg-amber-500 text-white shadow-xs"
+                                : "text-gray-600 hover:bg-gray-50 hover:text-gray-900"
+                            }`}
+                          >
+                            Loose {looseName}
+                          </button>
+                        </div>
+
+                        {entry.isLoose && (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="mr-0.5 text-[11px] font-semibold text-gray-500">Quick qty:</span>
+                            {[1, 2, 3, 5, 10].map((n) => (
+                              <button
+                                key={n}
+                                type="button"
+                                onClick={() => setLineQty(entry.product, "LOOSE", n)}
+                                className={`min-w-[38px] rounded-lg border px-2.5 py-1.5 text-xs font-bold tabular-nums transition ${
+                                  entry.qty === n
+                                    ? "border-forest bg-forest text-white shadow-xs"
+                                    : "border-gray-200 bg-white text-gray-700 hover:border-forest hover:text-forest"
+                                }`}
+                              >
+                                {n}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setQty(p._id, cart[p._id] - 1, p.stock)}
-                      className="rounded border border-gray-200 bg-white p-1 hover:bg-gray-100"
-                      aria-label="Decrease quantity"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <input
-                      type="number"
-                      min={1}
-                      max={p.stock}
-                      value={cart[p._id]}
-                      onChange={(e) => setQty(p._id, e.target.value, p.stock)}
-                      className="w-11 rounded border border-gray-200 bg-white px-1 py-0.5 text-center font-bold tabular-nums"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setQty(p._id, cart[p._id] + 1, p.stock)}
-                      className="rounded border border-gray-200 bg-white p-1 hover:bg-gray-100"
-                      aria-label="Increase quantity"
-                    >
-                      <Plus className="h-3 w-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setQty(p._id, 0, p.stock)}
-                      className="rounded p-1 text-red-600 hover:bg-red-50"
-                      aria-label="Remove item"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
@@ -690,7 +880,7 @@ export default function CounterSalePage() {
           <div className="grid gap-2 sm:grid-cols-2">
             <button
               type="button"
-              disabled={busy || cartItems.length === 0}
+              disabled={busy || cartEntries.length === 0}
               onClick={(e) => completeSale(e, "thermal")}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-forest py-3 text-xs font-semibold text-white hover:bg-forest-light disabled:opacity-50"
             >
@@ -699,7 +889,7 @@ export default function CounterSalePage() {
             </button>
             <button
               type="submit"
-              disabled={busy || cartItems.length === 0}
+              disabled={busy || cartEntries.length === 0}
               className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-forest bg-white py-3 text-xs font-semibold text-forest hover:bg-emerald-50 disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />

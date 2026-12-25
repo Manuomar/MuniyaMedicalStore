@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import AdminShell from "../../../components/admin/AdminShell";
 import ScheduleBadge from "../../../components/ScheduleBadge";
-import { calcPharmacyMargin, formatDateIN, formatINR, isExpired, isNearExpiry } from "../../../../lib/validate";
+import { calcPharmacyMargin, formatDateIN, formatINR, formatPackStock, isExpired, isNearExpiry } from "../../../../lib/validate";
 
 export default function ProductDetailPage() {
   const { id } = useParams();
@@ -212,9 +212,14 @@ export default function ProductDetailPage() {
         <div className="rounded-xl border border-gray-200 bg-white p-4">
           <div className="text-xs font-medium text-gray-500">Current Stock</div>
           <div className={`mt-1 text-2xl font-bold tabular-nums ${product.stock <= 0 ? "text-red-700" : low ? "text-amber-700" : "text-gray-900"}`}>
-            {product.stock}
+            {formatPackStock(product)}
           </div>
-          <div className="mt-1 text-[11px] text-gray-500">Low alert below {product.lowStockAt || 10}</div>
+          <div className="mt-1 text-[11px] text-gray-500 tabular-nums">
+            {product.allowLooseSale && Number(product.unitsPerPack || 1) > 1
+              ? `${Number(product.stock) * Number(product.unitsPerPack) + Number(product.looseUnits || 0)} ${product.unitLabel || "Tab"} total · `
+              : ""}
+            Low alert below {product.lowStockAt || 10}
+          </div>
         </div>
         <div className="rounded-xl border border-gray-200 bg-white p-4">
           <div className="text-xs font-medium text-gray-500">Selling Price / MRP</div>

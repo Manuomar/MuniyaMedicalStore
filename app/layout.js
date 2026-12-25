@@ -29,16 +29,25 @@ export const metadata = {
     "Genuine medicines, everyday healthcare essentials, registered pharmacist prescription verification, and transparent pharmacy compliance disclosures.",
   keywords: [
     "Muniya Medical Store",
-    "medical store",
-    "licensed pharmacy",
-    "online medicine order",
+    "medical store Bharuwa Sumerpur",
+    "pharmacy Pailani Bus Stop",
+    "licensed pharmacy Hamirpur UP",
+    "online medicine order Bharuwa Sumerpur",
     "OTC medicines",
     "prescription verification",
     "local pharmacy delivery",
   ],
+  alternates: {
+    canonical: "/",
+  },
+  ...(process.env.GOOGLE_SITE_VERIFICATION
+    ? { verification: { google: process.env.GOOGLE_SITE_VERIFICATION.trim() } }
+    : {}),
   openGraph: {
     type: "website",
     siteName: "Muniya Medical Store",
+    locale: "en_IN",
+    url: SITE_URL,
     title: "Muniya Medical Store — Licensed Retail Pharmacy",
     description:
       "Genuine medicines dispensed under a registered pharmacist with transparent MRP pricing and Rule 65 billing.",
@@ -54,6 +63,12 @@ export const metadata = {
   robots: {
     index: true,
     follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+    },
   },
 };
 

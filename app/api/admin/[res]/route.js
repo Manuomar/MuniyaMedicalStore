@@ -415,6 +415,48 @@ export async function POST(req, { params }) {
   const ip = clientIp(req);
 
   try {
+    // Helper: automatically register a new custom HSN code inside its category's extraHsn list
+    const ensureCategoryHasHsn = async ({ categoryName, hsn, gstRate, label = "" }) => {
+      const code = cleanStr(hsn, 12).replace(/[^0-9A-Za-z]/g, "").toUpperCase();
+      if (!categoryName || code.length < 4) return false;
+      const cats = await store.listCategories();
+      const cat = cats.find(
+        (c) => String(c.name || "").trim().toLowerCase() === String(categoryName).trim().toLowerCase()
+      );
+      if (!cat) return false;
+      const primaryCode = String(cat.hsn || "3004").trim().toUpperCase();
+      if (code === primaryCode) return false;
+      const extras = Array.isArray(cat.extraHsn) ? [...cat.extraHsn] : [];
+      const existingIdx = extras.findIndex(
+        (ex) => String(ex?.code || "").trim().toUpperCase() === code
+      );
+      if (existingIdx >= 0) {
+        if (extras[existingIdx].active !== false) return false; // already active
+        extras[existingIdx] = { ...extras[existingIdx], active: true };
+      } else {
+        extras.push({
+          code,
+          gst: Number.isFinite(Number(gstRate)) ? Math.max(0, Math.min(100, Number(gstRate))) : 12,
+          label: cleanStr(label, 60),
+          active: true,
+        });
+      }
+      await store.saveCategory(cat._id, {
+        name: cat.name,
+        description: cat.description || "",
+        parentId: cat.parentId || "",
+        hsn: cat.hsn || "3004",
+        defaultGst: cat.defaultGst ?? 12,
+        defaultSchedule: cat.defaultSchedule || "OTC",
+        defaultLowStock: cat.defaultLowStock ?? 10,
+        defaultPackUnit: cat.defaultPackUnit || "",
+        defaultCountry: cat.defaultCountry || "India",
+        extraHsn: extras,
+        active: cat.active !== false,
+      });
+      return true;
+    };
+
     if (res === "products") {
       if (b.remove) {
         if (!isId(b._id)) return fail("Invalid product ID");
@@ -430,14 +472,23 @@ export async function POST(req, { params }) {
         if (ag) parsed.data.agentName = ag.company ? `${ag.name} (${ag.company})` : ag.name;
       }
       await store.saveProduct(b._id || null, parsed.data);
+      let hsnAdded = false;
+      if (b.saveHsnToCategory !== false) {
+        hsnAdded = await ensureCategoryHasHsn({
+          categoryName: parsed.data.category,
+          hsn: parsed.data.hsn,
+          gstRate: parsed.data.gstRate,
+          label: b.hsnLabel || "",
+        }).catch(() => false);
+      }
       await store.logAudit({
         actor: admin.email,
         action: b._id ? "PRODUCT_UPDATE" : "PRODUCT_CREATE",
         target: parsed.data.name,
-        details: `MRP ₹${parsed.data.mrp}, Price ₹${parsed.data.price}, Stock ${parsed.data.stock}, Sch ${parsed.data.schedule}`,
+        details: `MRP ₹${parsed.data.mrp}, Price ₹${parsed.data.price}, Stock ${parsed.data.stock}, HSN ${parsed.data.hsn}${hsnAdded ? " (added to category)" : ""}, Sch ${parsed.data.schedule}`,
         ip,
       });
-      return ok({ ok: true });
+      return ok({ ok: true, hsnAdded });
     }
 
     if (res === "categories") {
@@ -512,14 +563,25 @@ export async function POST(req, { params }) {
       }
       const out = await store.savePurchaseBill(b._id || null, parsed.data);
       if (out.error) return fail(out.error, out.error.includes("not found") ? 404 : 409);
+      // Auto-register any new custom HSN codes used in the purchase bill into their categories
+      let addedHsnCount = 0;
+      for (const item of parsed.data.items) {
+        const added = await ensureCategoryHasHsn({
+          categoryName: item.category,
+          hsn: item.hsn,
+          gstRate: item.gstRate,
+          label: item.hsnLabel || "",
+        }).catch(() => false);
+        if (added) addedHsnCount += 1;
+      }
       await store.logAudit({
         actor: admin.email,
         action: b._id ? "PURCHASE_UPDATE" : "PURCHASE_CREATE",
         target: parsed.data.billNo,
-        details: `₹${parsed.data.total} (${parsed.data.items.length} items, ${parsed.data.paymentStatus})`,
+        details: `₹${parsed.data.total} (${parsed.data.items.length} items, ${parsed.data.paymentStatus}${addedHsnCount ? `, +${addedHsnCount} HSN saved` : ""})`,
         ip,
       });
-      return ok({ ok: true, bill: out.bill });
+      return ok({ ok: true, bill: out.bill, addedHsnCount });
     }
 
     if (res === "counter-sale") {
@@ -527,7 +589,14 @@ export async function POST(req, { params }) {
       if (
         !items.length ||
         items.length > 40 ||
-        !items.every((i) => isId(i?.id) && Number.isInteger(i.qty) && i.qty > 0 && i.qty <= 500)
+        !items.every(
+          (i) =>
+            isId(i?.id) &&
+            Number.isInteger(i.qty) &&
+            i.qty > 0 &&
+            i.qty <= 1000 &&
+            (!i.sellMode || i.sellMode === "PACK" || i.sellMode === "LOOSE")
+        )
       ) {
         return fail("Please add valid items and quantities for the counter sale.");
       }
@@ -543,7 +612,7 @@ export async function POST(req, { params }) {
           prescriberName: cleanStr(b.prescriberName, 100),
           prescriberAddress: cleanStr(b.prescriberAddress, 220),
         },
-        items,
+        items.map((i) => ({ id: i.id, qty: i.qty, sellMode: i.sellMode === "LOOSE" ? "LOOSE" : "PACK" })),
         admin.email
       );
       if (out.error) return fail(out.error);

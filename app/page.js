@@ -45,12 +45,23 @@ export default async function HomePage() {
     url: siteUrl,
     telephone: settings?.phone || "",
     email: settings?.email || "",
+    currenciesAccepted: "INR",
+    paymentAccepted: "Cash, UPI, Card, Cash on Delivery",
     address: {
       "@type": "PostalAddress",
       streetAddress: settings?.address || "",
       addressLocality: settings?.cityStatePin || "",
+      addressRegion: "Uttar Pradesh",
       addressCountry: "IN",
     },
+    geo: {
+      "@type": "GeoCoordinates",
+      latitude: 25.831089,
+      longitude: 80.1590848,
+    },
+    hasMap:
+      process.env.STORE_MAP_URL ||
+      "https://www.google.com/maps/place/Muniya+medical+store/@25.831089,80.1590848,17z/data=!3m1!4b1!4m6!3m5!1s0x399ce30031ecff7d:0x69c09877b7a90cad!8m2!3d25.831089!4d80.1590848!16s%2Fg%2F11_1fmvpxc",
     openingHours: settings?.timings || "",
     image: `${siteUrl}/store-front.jpg`,
   };

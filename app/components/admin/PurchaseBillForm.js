@@ -6,6 +6,7 @@ import { Plus, Trash2, Save, ArrowLeft, AlertTriangle, Sparkles } from "lucide-r
 import { CATEGORIES, GST_RATES, SCHEDULE_CODES } from "../../../lib/constants";
 import { calcPharmacyMargin, formatINR } from "../../../lib/validate";
 import SearchableSelect from "./SearchableSelect";
+import AddHsnModal from "./AddHsnModal";
 
 const todayISO = () => new Date().toISOString().slice(0, 10);
 
@@ -13,9 +14,15 @@ const blankRow = (isNew = false) => ({
   isNew,
   pid: "",
   name: "",
+  genericName: "",
+  manufacturer: "",
+  packSize: "",
+  lowStockAt: 10,
   category: "Medicines",
   schedule: "OTC",
   hsn: "3004",
+  hsnLabel: "",
+  customHsn: false,
   batchNo: "",
   expiryDate: "",
   qty: 1,
@@ -32,6 +39,7 @@ export default function PurchaseBillForm({ billId, initialAgentId = "", initialP
   const [agents, setAgents] = useState([]);
   const [catList, setCatList] = useState(CATEGORIES);
   const [catRecords, setCatRecords] = useState([]);
+  const [hsnModalRowIdx, setHsnModalRowIdx] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -190,6 +198,8 @@ export default function PurchaseBillForm({ billId, initialAgentId = "", initialP
       category: p.category || "Medicines",
       schedule: p.schedule || "OTC",
       hsn: p.hsn || "3004",
+      hsnLabel: "",
+      customHsn: false,
       batchNo: p.batchNo || "",
       expiryDate: p.expiryDate || "",
       mrp: p.mrp ?? p.price,
@@ -246,6 +256,7 @@ export default function PurchaseBillForm({ billId, initialAgentId = "", initialP
   }
 
   return (
+    <>
     <form onSubmit={submit} className="space-y-6 rounded-xl border border-gray-200 bg-white p-6 text-xs">
       {/* Marg ERP tip banner */}
       <div className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-gold-soft px-3.5 py-2.5 text-xs text-forest">
@@ -418,47 +429,21 @@ export default function PurchaseBillForm({ billId, initialAgentId = "", initialP
                               updateRow(idx, {
                                 category: nextCat,
                                 hsn: preset.hsn || row.hsn || "3004",
+                                customHsn: false,
+                                hsnLabel: "",
                                 gstRate: preset.defaultGst ?? row.gstRate ?? 12,
                                 schedule: preset.defaultSchedule || row.schedule || "OTC",
+                                lowStockAt: preset.defaultLowStock ?? row.lowStockAt ?? 10,
+                                packSize: row.packSize || preset.defaultPackUnit || "",
                               });
                             } else {
-                              updateRow(idx, { category: nextCat });
+                              updateRow(idx, { category: nextCat, customHsn: false, hsnLabel: "" });
                             }
                           }}
                           placeholder="Category..."
                           searchPlaceholder="Search category..."
                           clearable={false}
                         />
-                        {(() => {
-                          const preset = catRecords.find((c) => c.name === (row.category || "Medicines"));
-                          const extras = (Array.isArray(preset?.extraHsn) ? preset.extraHsn : []).filter(
-                            (ex) => ex?.code && ex.active !== false
-                          );
-                          if (!preset || extras.length === 0) return null;
-                          const choices = [
-                            { code: preset.hsn || "3004", gst: preset.defaultGst ?? 12, label: "Primary" },
-                            ...extras,
-                          ];
-                          return (
-                            <div className="flex flex-wrap gap-1 pt-0.5">
-                              {choices.map((ch) => (
-                                <button
-                                  key={ch.code}
-                                  type="button"
-                                  onClick={() => updateRow(idx, { hsn: ch.code, gstRate: ch.gst })}
-                                  className={`rounded border px-1.5 py-0.5 font-mono text-[9.5px] font-bold ${
-                                    String(row.hsn) === String(ch.code)
-                                      ? "border-forest bg-forest text-white"
-                                      : "border-emerald-200 bg-mint-bubble text-forest hover:bg-mint-soft"
-                                  }`}
-                                  title={ch.label || ch.code}
-                                >
-                                  {ch.code}·{ch.gst}%
-                                </button>
-                              ))}
-                            </div>
-                          );
-                        })()}
                       </div>
                       <div className="space-y-1 font-semibold text-gray-700">
                         <span>Schedule</span>
@@ -471,6 +456,47 @@ export default function PurchaseBillForm({ billId, initialAgentId = "", initialP
                           clearable={false}
                         />
                       </div>
+                      <label className="space-y-1 font-semibold text-gray-700">
+                        Salt / Generic Name
+                        <input
+                          maxLength={160}
+                          value={row.genericName || ""}
+                          onChange={(e) => updateRow(idx, { genericName: e.target.value })}
+                          placeholder="e.g. Paracetamol 500mg"
+                          className="w-full rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-normal"
+                        />
+                      </label>
+                      <label className="space-y-1 font-semibold text-gray-700">
+                        Manufacturer / Brand
+                        <input
+                          maxLength={120}
+                          value={row.manufacturer || ""}
+                          onChange={(e) => updateRow(idx, { manufacturer: e.target.value })}
+                          placeholder="e.g. Cipla, Sun Pharma"
+                          className="w-full rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-normal"
+                        />
+                      </label>
+                      <label className="space-y-1 font-semibold text-gray-700">
+                        Pack Size
+                        <input
+                          maxLength={60}
+                          value={row.packSize || ""}
+                          onChange={(e) => updateRow(idx, { packSize: e.target.value })}
+                          placeholder="Strip of 10"
+                          className="w-full rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-normal"
+                        />
+                      </label>
+                      <label className="space-y-1 font-semibold text-gray-700">
+                        Low-Stock Alert
+                        <input
+                          type="number"
+                          min="0"
+                          step="1"
+                          value={row.lowStockAt ?? 10}
+                          onChange={(e) => updateRow(idx, { lowStockAt: e.target.value })}
+                          className="w-full rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-normal tabular-nums"
+                        />
+                      </label>
                     </>
                   ) : (
                     <div className="space-y-1 font-semibold text-gray-700 sm:col-span-2 lg:col-span-4">
@@ -567,6 +593,64 @@ export default function PurchaseBillForm({ billId, initialAgentId = "", initialP
                       className="w-full rounded-md border border-gray-200 bg-white px-2.5 py-1.5 text-xs font-normal tabular-nums"
                     />
                   </label>
+                  {/* Dependent HSN Code Dropdown + Custom HSN auto-save */}
+                  {(() => {
+                    const preset = catRecords.find((c) => c.name === (row.category || "Medicines"));
+                    const activeExtras = (Array.isArray(preset?.extraHsn) ? preset.extraHsn : []).filter(
+                      (ex) => ex?.code && ex.active !== false
+                    );
+                    const hsnChoices = preset
+                      ? [
+                          { code: preset.hsn || "3004", gst: preset.defaultGst ?? 12, label: "Primary" },
+                          ...activeExtras,
+                        ]
+                      : [{ code: "3004", gst: 12, label: "Default" }];
+                    const selectVal = row.customHsn
+                      ? "__custom__"
+                      : hsnChoices.some((ch) => String(ch.code).toUpperCase() === String(row.hsn || "").toUpperCase())
+                        ? String(row.hsn).toUpperCase()
+                        : "__custom__";
+                    return (
+                      <div className="space-y-1 font-semibold text-gray-700">
+                        <span>HSN Code</span>
+                        <select
+                          value={
+                            hsnChoices.some((ch) => String(ch.code).toUpperCase() === String(row.hsn || "").toUpperCase())
+                              ? String(row.hsn).toUpperCase()
+                              : row.hsn || "3004"
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            if (val === "__custom__") {
+                              setHsnModalRowIdx(idx);
+                              return;
+                            }
+                            const chosen = hsnChoices.find((ch) => String(ch.code).toUpperCase() === val);
+                            updateRow(idx, {
+                              customHsn: false,
+                              hsnLabel: "",
+                              hsn: val,
+                              ...(chosen ? { gstRate: chosen.gst } : {}),
+                            });
+                          }}
+                          className="w-full rounded-md border border-gray-200 bg-white px-2 py-1.5 text-xs font-normal"
+                        >
+                          {hsnChoices.map((ch) => (
+                            <option key={ch.code} value={String(ch.code).toUpperCase()}>
+                              {ch.code} · {ch.gst}%{ch.label ? ` (${ch.label})` : ""}
+                            </option>
+                          ))}
+                          {row.hsn &&
+                            !hsnChoices.some((ch) => String(ch.code).toUpperCase() === String(row.hsn).toUpperCase()) && (
+                              <option value={String(row.hsn).toUpperCase()}>
+                                {String(row.hsn).toUpperCase()} · {row.gstRate ?? 12}% (Saved)
+                              </option>
+                            )}
+                          <option value="__custom__">+ Add New HSN...</option>
+                        </select>
+                      </div>
+                    );
+                  })()}
                   <label className="space-y-1 font-semibold text-gray-700">
                     GST %
                     <input
@@ -720,5 +804,32 @@ export default function PurchaseBillForm({ billId, initialAgentId = "", initialP
         </button>
       </div>
     </form>
+
+    <AddHsnModal
+      open={hsnModalRowIdx !== null}
+      categoryRecord={
+        hsnModalRowIdx !== null
+          ? catRecords.find((c) => c.name === (items[hsnModalRowIdx]?.category || "Medicines"))
+          : null
+      }
+      initialGst={hsnModalRowIdx !== null ? items[hsnModalRowIdx]?.gstRate ?? 12 : 12}
+      onClose={() => setHsnModalRowIdx(null)}
+      onAdded={({ code, gst, label, updatedCategory }) => {
+        if (updatedCategory?._id) {
+          setCatRecords((prev) =>
+            prev.map((c) => (c._id === updatedCategory._id ? updatedCategory : c))
+          );
+        }
+        if (hsnModalRowIdx !== null) {
+          updateRow(hsnModalRowIdx, {
+            hsn: code,
+            gstRate: gst,
+            hsnLabel: label || "",
+            customHsn: false,
+          });
+        }
+      }}
+    />
+    </>
   );
 }
